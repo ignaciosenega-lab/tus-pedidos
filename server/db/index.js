@@ -351,6 +351,31 @@ function getDb() {
       )
     `);
 
+    // El cartel de las fiestas, puesto de fábrica: queda activo apenas arranca
+    // el servidor, sin que nadie entre al panel.
+    //
+    // Corre UNA sola vez. El guard es la existencia de la clave, no su valor:
+    // si el cartel ya se sacó a mano, la fila sigue estando y un redeploy no lo
+    // vuelve a poner. Sin eso, cada deploy durante las fiestas cerraría las 47
+    // sucursales de nuevo.
+    //
+    // Se apaga solo el 26/12 a las 18:00, que es cuando abre la mayoría. Nadie
+    // tiene que acordarse de nada.
+    const yaHayAvisoGlobal = db
+      .prepare("SELECT 1 FROM app_settings WHERE key = 'global_notice'")
+      .get();
+    if (!yaHayAvisoGlobal) {
+      db.prepare("INSERT INTO app_settings (key, value) VALUES (?, ?)").run(
+        "global_notice",
+        JSON.stringify({
+          text: "CERRADO POR FIESTAS.\nVOLVEMOS EL 26/12.",
+          until: "2026-12-26T18:00",
+          enabled: true,
+        })
+      );
+      console.log("Seed: aviso global de fiestas activado hasta 2026-12-26 18:00");
+    }
+
     // Migration: normalizar products.type legacy ('variable' → 'options').
     // El commit 8ee8122 cambió el naming pero datos viejos pueden quedar con
     // type='variable' y bloquean cualquier UPDATE por el CHECK constraint.
