@@ -336,6 +336,21 @@ function getDb() {
       db.exec("ALTER TABLE wheel_spins ADD COLUMN prize_image TEXT NOT NULL DEFAULT ''");
     }
 
+    // Migration: tabla de ajustes globales (clave → valor JSON).
+    //
+    // Nace para el aviso que va en TODAS las sucursales a la vez ("cerrado por
+    // fiestas"). Se guarda acá y no en branches.notice_text de cada una por dos
+    // razones: ponerlo y sacarlo es una escritura en vez de 47, y el aviso
+    // propio de una sucursal (la refacción de Quilmes) no se pisa ni se pierde
+    // cuando el global se apaga.
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key        TEXT PRIMARY KEY,
+        value      TEXT NOT NULL,
+        updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+      )
+    `);
+
     // Migration: normalizar products.type legacy ('variable' → 'options').
     // El commit 8ee8122 cambió el naming pero datos viejos pueden quedar con
     // type='variable' y bloquean cualquier UPDATE por el CHECK constraint.

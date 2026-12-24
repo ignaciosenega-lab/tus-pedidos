@@ -212,6 +212,59 @@ function findNextOpenTime(hours, holidays, tz, now) {
 }
 
 /* ══════════════════════════════════════════════════
+   Aviso global (el mismo cartel en todas las sucursales)
+   ══════════════════════════════════════════════════ */
+
+const TZ_DEFECTO = "America/Argentina/Buenos_Aires";
+
+/** Ahora mismo como "YYYY-MM-DDTHH:mm" en hora argentina. Comparable como texto. */
+function ahoraLocal(tz = TZ_DEFECTO) {
+  const partes = new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz,
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  }).formatToParts(new Date());
+  const p = {};
+  for (const x of partes) p[x.type] = x.value;
+  const hora = p.hour === "24" ? "00" : p.hour;
+  return `${p.year}-${p.month}-${p.day}T${hora}:${p.minute}`;
+}
+
+function leerAvisoGlobal(db) {
+  try {
+    const row = db.prepare("SELECT value FROM app_settings WHERE key = 'global_notice'").get();
+    const v = row ? safeParseJson(row.value, {}) : {};
+    return {
+      text: String(v.text || ""),
+      until: String(v.until || ""),
+      enabled: !!v.enabled,
+    };
+  } catch {
+    // Si la tabla todavía no existe (base vieja sin migrar), no hay aviso global.
+    return { text: "", until: "", enabled: false };
+  }
+}
+
+/**
+ * El texto del aviso global si está vigente, o "" si no.
+ *
+ * `until` se guarda como hora de pared argentina ("2026-12-26T18:00") y se
+ * compara contra la hora argentina de ahora, igual que los horarios de
+ * atención. Así la fecha significa lo mismo sin importar desde dónde la cargó
+ * quien la escribió.
+ *
+ * Vencido equivale a apagado, sin que nadie toque nada. Es lo que evita que un
+ * olvido deje las 47 sucursales sin vender: el cartel tapa la tienda entera, y
+ * nadie se entera de que sigue puesto hasta que alguien mira.
+ */
+function avisoGlobalVigente(db) {
+  const a = leerAvisoGlobal(db);
+  if (!a.enabled || !a.text.trim()) return "";
+  if (a.until && ahoraLocal() >= a.until) return "";
+  return a.text;
+}
+
+/* ══════════════════════════════════════════════════
    Menu price rule helpers
    ══════════════════════════════════════════════════ */
 
@@ -1119,7 +1172,9 @@ function readStateFromDb(branchSlug) {
     timezone: branch.timezone || "America/Argentina/Buenos_Aires",
     mapsEnabled: !!branch.maps_enabled,
     // Cartel que salta al entrar a la tienda. Vacío = no hay nada que avisar.
-    notice: branch.notice_text || "",
+    // El aviso global gana sobre el de la sucursal mientras esté vigente. Cuando
+    // se apaga o vence, el propio de la sucursal vuelve solo: nunca se pisó.
+    notice: avisoGlobalVigente(db) || branch.notice_text || "",
   };
 
   const paymentConfig = safeParseJson(branch.payment_config, {});

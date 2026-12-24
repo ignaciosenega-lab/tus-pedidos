@@ -93,6 +93,69 @@ export default function BranchesPage() {
       setUbicando(false);
     }
   }
+  /* ── Aviso global: el mismo cartel en todas las sucursales ── */
+  const [aviso, setAviso] = useState({ text: "", until: "", enabled: false });
+  const [avisoCargado, setAvisoCargado] = useState(false);
+  const [guardandoAviso, setGuardandoAviso] = useState(false);
+  const [avisoMsg, setAvisoMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    apiFetch<{ text: string; until: string; enabled: boolean }>("/api/global/notice")
+      .then((d) => {
+        // Si nunca se usó, dejamos cargado el texto y la fecha de las fiestas
+        // para que poner el cartel sea apretar el interruptor y guardar.
+        setAviso({
+          text: d.text || "CERRADO POR FIESTAS.\nVOLVEMOS EL 26/12.",
+          until: d.until || "",
+          enabled: !!d.enabled,
+        });
+      })
+      .catch(() => {})
+      .finally(() => setAvisoCargado(true));
+  }, []);
+
+  async function guardarAviso(cambios: Partial<typeof aviso>) {
+    const nuevo = { ...aviso, ...cambios };
+    setGuardandoAviso(true);
+    setAvisoMsg(null);
+    try {
+      await apiFetch("/api/global/notice", {
+        method: "PUT",
+        body: JSON.stringify(nuevo),
+      });
+      setAviso(nuevo);
+      setAvisoMsg(
+        nuevo.enabled && nuevo.text.trim()
+          ? "Listo. El cartel ya está en las sucursales."
+          : "Listo. El cartel se sacó de las sucursales."
+      );
+      setTimeout(() => setAvisoMsg(null), 4000);
+    } catch (err: any) {
+      setAvisoMsg(err.message || "No se pudo guardar");
+    } finally {
+      setGuardandoAviso(false);
+    }
+  }
+
+  // Un vencimiento ya pasado equivale a apagado: el server deja de mandarlo.
+  // Se compara contra la hora local del navegador, que es la misma que el
+  // usuario escribió en el campo (toISOString daría UTC, tres horas corrido).
+  const ahoraTexto = (() => {
+    const d = new Date();
+    const dd = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${dd(d.getMonth() + 1)}-${dd(d.getDate())}T${dd(d.getHours())}:${dd(d.getMinutes())}`;
+  })();
+  const avisoVencido = !!aviso.until && aviso.until <= ahoraTexto;
+
+  /** "2026-12-26T18:00" → "26/12 a las 18:00" */
+  function fechaLinda(v: string) {
+    const [f, h] = (v || "").split("T");
+    if (!f || !h) return v;
+    const [, m, d] = f.split("-");
+    return `${d}/${m} a las ${h}`;
+  }
+  const avisoActivo = aviso.enabled && !!aviso.text.trim() && !avisoVencido;
+
   const [formData, setFormData] = useState<BranchFormData>({
     slug: "",
     name: "",
@@ -265,6 +328,95 @@ export default function BranchesPage() {
       {ubicarMsg && (
         <div className="mb-4 bg-gray-900 border border-gray-800 rounded-lg px-4 py-3 text-sm text-gray-300">
           {ubicarMsg}
+        </div>
+      )}
+
+      {/* Aviso global — un cartel para las 47 de una sola vez */}
+      {avisoCargado && (
+        <div
+          className={`mb-6 rounded-xl border p-5 ${
+            avisoActivo ? "border-amber-500/40 bg-amber-500/5" : "border-gray-800 bg-gray-900"
+          }`}
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-semibold text-white">Aviso en todas las sucursales</h3>
+              <p className="text-sm text-gray-400 mt-1 max-w-2xl">
+                Un cartel que <strong className="text-gray-300">tapa la tienda</strong> en las{" "}
+                {branches.length} sucursales a la vez. El cliente no lo puede cerrar y no llega al
+                menú: mientras esté puesto, <strong className="text-gray-300">no se vende en ningún lado</strong>.
+                El aviso propio de cada sucursal queda aparte y vuelve solo cuando este se apaga.
+              </p>
+            </div>
+            <button
+              onClick={() => guardarAviso({ enabled: !aviso.enabled })}
+              disabled={guardandoAviso || (!aviso.enabled && !aviso.text.trim())}
+              className={`shrink-0 px-4 py-2 rounded-lg font-medium text-sm transition-colors disabled:opacity-50 ${
+                avisoActivo
+                  ? "bg-amber-600 hover:bg-amber-700 text-white"
+                  : "bg-gray-800 hover:bg-gray-700 text-gray-200"
+              }`}
+            >
+              {guardandoAviso ? "Guardando…" : avisoActivo ? "Sacar el cartel" : "Poner el cartel"}
+            </button>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-4 mt-4">
+            <div>
+              <label className="block text-sm text-gray-400 mb-1.5">Qué dice el cartel</label>
+              <textarea
+                value={aviso.text}
+                onChange={(e) => setAviso({ ...aviso, text: e.target.value.slice(0, 300) })}
+                rows={3}
+                maxLength={300}
+                placeholder="CERRADO POR FIESTAS."
+                className="w-full px-3 py-2 bg-gray-950 border border-gray-700 rounded-lg text-white text-sm focus:outline-none focus:border-emerald-500"
+              />
+              <p className="text-xs text-gray-500 mt-1">
+                {aviso.text.length}/300 · Cada renglón aparte se ve como un renglón aparte.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-sm text-gray-400 mb-1.5">Se saca solo el</label>
+              <input
+                type="datetime-local"
+                value={aviso.until}
+                onChange={(e) => setAviso({ ...aviso, until: e.target.value })}
+                className="w-full px-3 py-2 bg-gray-950 border border-gray-700 rounded-lg text-white text-sm focus:outline-none focus:border-emerald-500"
+              />
+              <p className="text-xs text-gray-500 mt-1">
+                Llegada esa fecha y hora, las sucursales vuelven a vender sin que toques nada.
+                Dejalo vacío sólo si lo vas a sacar a mano.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 mt-4">
+            <div className="text-sm">
+              {avisoActivo ? (
+                <span className="text-amber-400 font-medium">
+                  ● Puesto en las {branches.length} sucursales
+                  {aviso.until ? ` hasta el ${fechaLinda(aviso.until)}` : " hasta que lo saques"}
+                </span>
+              ) : avisoVencido && aviso.enabled ? (
+                <span className="text-gray-400">
+                  ● Venció el {fechaLinda(aviso.until)} — las sucursales ya están vendiendo
+                </span>
+              ) : (
+                <span className="text-gray-500">● Sin cartel. Las sucursales venden normal.</span>
+              )}
+            </div>
+            <button
+              onClick={() => guardarAviso({})}
+              disabled={guardandoAviso}
+              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg font-medium text-sm transition-colors"
+            >
+              {guardandoAviso ? "Guardando…" : "Guardar cambios"}
+            </button>
+          </div>
+
+          {avisoMsg && <p className="text-sm text-gray-300 mt-3">{avisoMsg}</p>}
         </div>
       )}
 

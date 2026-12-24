@@ -33,6 +33,69 @@ function parseBranchIds(raw) {
   return ids.length > 0 ? ids : null;
 }
 
+/* ──────────────────────────────────────────────────
+   Aviso global: el mismo cartel en todas las sucursales
+   ────────────────────────────────────────────────── */
+
+const CLAVE_AVISO = "global_notice";
+
+function leerAviso(db) {
+  const row = db.prepare("SELECT value FROM app_settings WHERE key = ?").get(CLAVE_AVISO);
+  let v = {};
+  if (row) {
+    try { v = JSON.parse(row.value) || {}; } catch { v = {}; }
+  }
+  return {
+    text: String(v.text || ""),
+    until: String(v.until || ""),
+    enabled: !!v.enabled,
+  };
+}
+
+// GET /api/global/notice
+router.get("/notice", (req, res) => {
+  try {
+    res.json(leerAviso(req.app.locals.db));
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// PUT /api/global/notice — { text, until, enabled }
+router.put("/notice", (req, res) => {
+  try {
+    const db = req.app.locals.db;
+    const { text, until, enabled } = req.body;
+    const actual = leerAviso(db);
+
+    // `until` es hora de pared argentina, "YYYY-MM-DDTHH:mm", tal como la manda
+    // el <input type="datetime-local">. Vacío = sin vencimiento.
+    const untilLimpio =
+      until === undefined
+        ? actual.until
+        : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(until).trim())
+        ? String(until).trim()
+        : "";
+
+    const guardado = {
+      // Mismo tope que el aviso por sucursal: entra en la pantalla sin romperse.
+      text: text !== undefined ? String(text).trim().slice(0, 300) : actual.text,
+      until: untilLimpio,
+      enabled: enabled !== undefined ? !!enabled : actual.enabled,
+    };
+
+    db.prepare(`
+      INSERT INTO app_settings (key, value, updated_at)
+      VALUES (?, ?, datetime('now', 'localtime'))
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(CLAVE_AVISO, JSON.stringify(guardado));
+
+    res.json(guardado);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // GET /api/global/orders?from=&to=&branchIds=1,2,3&categoryId=X&productId=Y
 router.get("/orders", (req, res) => {
   const db = req.app.locals.db;
