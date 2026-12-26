@@ -376,6 +376,35 @@ function getDb() {
       console.log("Seed: aviso global de fiestas activado hasta 2026-12-26 18:00");
     }
 
+    // Las fiestas terminaron antes de la hora que tenía puesta el cartel: se
+    // pidió abrir ya, sin esperar a las 18:00.
+    //
+    // Se apaga una sola vez, marcado con su propia clave. El marcador importa:
+    // sin él, cada redeploy apagaría un cartel que alguien hubiera puesto
+    // después (Año Nuevo, por ejemplo), y nadie entendería por qué se cae solo.
+    const yaSeApagoFiestas = db
+      .prepare("SELECT 1 FROM app_settings WHERE key = 'global_notice_fiestas_off'")
+      .get();
+    if (!yaSeApagoFiestas) {
+      const fila = db
+        .prepare("SELECT value FROM app_settings WHERE key = 'global_notice'")
+        .get();
+      if (fila) {
+        let v = {};
+        try { v = JSON.parse(fila.value) || {}; } catch { v = {}; }
+        if (v.enabled) {
+          v.enabled = false;
+          db.prepare(
+            "UPDATE app_settings SET value = ?, updated_at = datetime('now','localtime') WHERE key = 'global_notice'"
+          ).run(JSON.stringify(v));
+          console.log("Migration: aviso global de fiestas apagado");
+        }
+      }
+      db.prepare(
+        "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('global_notice_fiestas_off', '1')"
+      ).run();
+    }
+
     // Migration: normalizar products.type legacy ('variable' → 'options').
     // El commit 8ee8122 cambió el naming pero datos viejos pueden quedar con
     // type='variable' y bloquean cualquier UPDATE por el CHECK constraint.
